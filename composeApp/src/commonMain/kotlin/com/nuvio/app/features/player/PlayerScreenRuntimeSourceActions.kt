@@ -558,6 +558,7 @@ internal fun PlayerScreenRuntime.switchToDownloadedEpisode(
     activeVideoId = resolvedVideoId
     activeInitialPositionMs = epResumePositionMs
     activeInitialProgressFraction = epResumeFraction
+    activeMdbListResume = epEntry.mdbListEstimatedResume(epResumePositionMs)
     controlsVisible = true
 }
 
@@ -645,7 +646,11 @@ internal fun PlayerScreenRuntime.openEpisodesPanel() {
     controlsVisible = false
 }
 
-private data class EpisodeResume(val positionMs: Long, val fraction: Float?)
+private data class EpisodeResume(
+    val positionMs: Long,
+    val fraction: Float?,
+    val mdbList: MdbListEstimatedResume? = null,
+)
 
 private fun PlayerScreenRuntime.resetEpisodePanelAndNextEpisodeState() {
     showNextEpisodeCard = false
@@ -682,7 +687,11 @@ private fun PlayerScreenRuntime.resolveEpisodeResume(epVideoId: String, episode:
         ?.takeIf { it > 0f }
         ?.let { (it / 100f).coerceIn(0f, 1f) }
     val epResumePositionMs = epEntry?.lastPositionMs?.takeIf { it > 0L } ?: 0L
-    return EpisodeResume(positionMs = epResumePositionMs, fraction = epResumeFraction)
+    return EpisodeResume(
+        positionMs = epResumePositionMs,
+        fraction = epResumeFraction,
+        mdbList = epEntry.mdbListEstimatedResume(epResumePositionMs),
+    )
 }
 
 private fun PlayerScreenRuntime.applyEpisodeStreamMetadata(
@@ -709,6 +718,7 @@ private fun PlayerScreenRuntime.applyEpisodeStreamMetadata(
     activeVideoId = episode.id
     activeInitialPositionMs = resume.positionMs
     activeInitialProgressFraction = resume.fraction
+    activeMdbListResume = resume.mdbList
     controlsVisible = true
 }
 

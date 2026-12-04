@@ -419,7 +419,13 @@ internal fun PlayerScreenRuntime.BindPlayerRuntimeEffects() {
         val progressFraction = activeInitialProgressFraction
             ?.takeIf { it > 0f }
             ?.coerceIn(0f, 1f)
+        // An MDBList position was estimated from the runtime MDBList lists; the stream's own
+        // duration says where its percentage really falls.
+        val mdbListPositionMs = activeMdbListResume
+            ?.takeIf { it.positionMs == activeInitialPositionMs }
+            ?.positionIn(playbackSnapshot.durationMs)
         val targetPositionMs = when {
+            mdbListPositionMs != null -> mdbListPositionMs
             activeInitialPositionMs > 0L -> activeInitialPositionMs
             progressFraction != null && playbackSnapshot.durationMs > 0L -> {
                 (playbackSnapshot.durationMs.toDouble() * progressFraction.toDouble()).toLong()

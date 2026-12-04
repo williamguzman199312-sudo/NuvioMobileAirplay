@@ -1,6 +1,7 @@
 import Foundation
 import UIKit
 import AVFoundation
+import AVKit
 import Libmpv
 import ComposeApp
 
@@ -307,6 +308,8 @@ final class MPVPlayerViewController: UIViewController {
     private var appliedSubPos: Int?
     private var pictureInPictureController: PlayerPictureInPictureController?
     var systemControlHandler: PlayerSystemControlHandler?
+    private var airPlayButton: UIButton?
+    private weak var airPlayViewController: AirPlayViewController?
     var keepsPlaybackInBackground: Bool { pictureInPictureController?.keepsPlaybackAlive == true }
     private var lastAppliedDrawableSize: CGSize = .zero
     private var externallyManagedViewSize: CGSize?
@@ -424,10 +427,12 @@ final class MPVPlayerViewController: UIViewController {
         publishCachedNowPlayingInfoIfNeeded()
         syncVideoSurfaceLayout()
         attemptStartPendingLoad()
+        showAirPlayButton()
     }
 
     override func viewWillDisappear(_ animated: Bool) {
         SystemUI.shared.playerDidBecomeHidden(self)
+        hideAirPlayButton()
         super.viewWillDisappear(animated)
     }
 
@@ -1079,7 +1084,74 @@ final class MPVPlayerViewController: UIViewController {
         }
     }
 
+    // MARK: - AirPlay
+
+    /// The button sits on the window so the Compose controls can't cover it.
+    private func showAirPlayButton() {
+        guard airPlayButton == nil, let window = view.window else { return }
+        let button = UIButton(type: .system)
+        button.setImage(UIImage(systemName: "airplayvideo"), for: .normal)
+        button.tintColor = .white
+        button.backgroundColor = UIColor.black.withAlphaComponent(0.45)
+        button.layer.cornerRadius = 22
+        button.accessibilityLabel = "AirPlay"
+        button.translatesAutoresizingMaskIntoConstraints = false
+        button.addTarget(self, action: #selector(openAirPlayPlayer), for: .touchUpInside)
+        window.addSubview(button)
+        NSLayoutConstraint.activate([
+            button.leadingAnchor.constraint(equalTo: window.safeAreaLayoutGuide.leadingAnchor, constant: 12),
+            button.centerYAnchor.constraint(equalTo: window.centerYAnchor),
+            button.widthAnchor.constraint(equalToConstant: 44),
+            button.heightAnchor.constraint(equalToConstant: 44)
+        ])
+        airPlayButton = button
+    }
+
+    private func hideAirPlayButton() {
+        airPlayButton?.removeFromSuperview()
+        airPlayButton = nil
+    }
+
+    /// mpv can't send video over AirPlay, so hand the same stream to Apple's player.
+    /// Apple's player only handles some formats (HLS, MP4, MOV; usually not MKV).
+    @objc private func openAirPlayPlayer() {
+        guard mpv != nil, airPlayViewController == nil,
+              let path = getString("path"), let url = URL(string: path),
+              var presenter = view.window?.rootViewController else { return }
+        while let presented = presenter.presentedViewController { presenter = presented }
+
+        let startSeconds = max(getDouble("time-pos"), 0)
+        pausePlayback()
+
+        // AVURLAssetHTTPHeaderFieldsKey is undocumented but widely used for stream headers.
+        // The TV may not receive these headers once AirPlay takes over.
+        let options: [String: Any] = activeRequestHeaders.isEmpty
+            ? [:]
+            : ["AVURLAssetHTTPHeaderFieldsKey": activeRequestHeaders]
+        let player = AVPlayer(playerItem: AVPlayerItem(asset: AVURLAsset(url: url, options: options)))
+        player.allowsExternalPlayback = true
+        player.usesExternalPlaybackWhileExternalScreenIsActive = true
+
+        let controller = AirPlayViewController()
+        controller.player = player
+        controller.modalPresentationStyle = .fullScreen
+        controller.onClose = { [weak self] seconds in
+            guard let self else { return }
+            if seconds > 0 { self.seekToMs(Int64(seconds * 1000)) }
+            self.showAirPlayButton()
+        }
+        airPlayViewController = controller
+        hideAirPlayButton()
+        presenter.present(controller, animated: true) {
+            player.seek(to: CMTime(seconds: startSeconds, preferredTimescale: 600))
+            player.play()
+        }
+    }
+
     func destroyPlayer() {
+        hideAirPlayButton()
+        airPlayViewController?.onClose = nil
+        airPlayViewController?.dismiss(animated: false)
         pictureInPictureController?.invalidate()
         pictureInPictureController = nil
         NotificationCenter.default.removeObserver(self)
@@ -1567,6 +1639,19 @@ final class MPVPlayerViewController: UIViewController {
 }
 
 // MARK: - Bridge Creator (implements Kotlin protocol)
+
+private final class AirPlayViewController: AVPlayerViewController {
+    var onClose: ((Double) -> Void)?
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        guard isBeingDismissed else { return }
+        let seconds = player?.currentTime().seconds ?? 0
+        player?.pause()
+        onClose?(seconds.isFinite ? seconds : 0)
+        onClose = nil
+    }
+}
 
 final class MPVPlayerBridgeCreator: NSObject, NuvioPlayerBridgeCreator {
     func createBridge() -> any NuvioPlayerBridge {
